@@ -1,0 +1,139 @@
+services:
+  # Main application
+  app:
+    build:
+      context: .
+      target: development
+    ports:
+      - "8000:8000"
+      - "8001:8001"  # Metrics port
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://research_user:research_pass@postgres:5432/research_db
+      - REDIS_URL=redis://redis:6379/0
+      - QDRANT_HOST=qdrant
+      - QDRANT_PORT=6333
+      - SECRET_KEY=your-super-secret-key-change-this-in-production-make-it-long-and-random
+      - ZOTERO_API_KEY=your_zotero_api_key_here
+      - ZOTERO_USER_ID=your_user_id_here
+      - ZOTERO_LIBRARY_TYPE=user
+      - MODEL_NAME=Qwen/Qwen2.5-7B-Instruct
+      - EMBEDDING_MODEL=BAAI/bge-m3
+      - DEBUG=true
+      - LOG_LEVEL=INFO
+    volumes:
+      - .:/app
+      - ./logs:/app/logs
+      - ./temp_files:/app/temp_files
+      - ./processed_docs:/app/processed_docs
+    depends_on:
+      - postgres
+      - redis
+      - qdrant
+    networks:
+      - research_network
+    restart: unless-stopped
+
+  # PostgreSQL database
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: research_db
+      POSTGRES_USER: research_user
+      POSTGRES_PASSWORD: research_pass
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    networks:
+      - research_network
+    restart: unless-stopped
+
+  # Redis for caching and task queue
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - research_network
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+
+  # Qdrant vector database
+  qdrant:
+    image: qdrant/qdrant:latest
+    ports:
+      - "6333:6333"
+      - "6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - research_network
+    restart: unless-stopped
+
+  # Redis Queue Worker
+  worker:
+    build:
+      context: .
+      target: development
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://research_user:research_pass@postgres:5432/research_db
+      - REDIS_URL=redis://redis:6379/0
+      - QDRANT_HOST=qdrant
+      - QDRANT_PORT=6333
+      - SECRET_KEY=your-super-secret-key-change-this-in-production-make-it-long-and-random
+      - ZOTERO_API_KEY=your_zotero_api_key_here
+      - ZOTERO_USER_ID=your_user_id_here
+      - ZOTERO_LIBRARY_TYPE=user
+      - MODEL_NAME=Qwen/Qwen2.5-7B-Instruct
+      - EMBEDDING_MODEL=BAAI/bge-m3
+      - DEBUG=true
+      - LOG_LEVEL=INFO
+    volumes:
+      - .:/app
+      - ./logs:/app/logs
+      - ./temp_files:/app/temp_files
+      - ./processed_docs:/app/processed_docs
+    depends_on:
+      - postgres
+      - redis
+      - qdrant
+    networks:
+      - research_network
+    restart: unless-stopped
+    command: ["python", "-m", "rq", "worker", "--url", "redis://redis:6379/0"]
+
+  # Production application (commented out by default)
+  # app-prod:
+  #   build:
+  #     context: .
+  #     target: production
+  #   ports:
+  #     - "8000:8000"
+  #   environment:
+  #     - DATABASE_URL=postgresql+asyncpg://research_user:research_pass@postgres:5432/research_db
+  #     - REDIS_URL=redis://redis:6379/0
+  #     - QDRANT_HOST=qdrant
+  #     - QDRANT_PORT=6333
+  #   volumes:
+  #     - ./logs:/app/logs
+  #     - ./temp_files:/app/temp_files
+  #     - ./processed_docs:/app/processed_docs
+  #   depends_on:
+  #     - postgres
+  #     - redis
+  #     - qdrant
+  #   networks:
+  #     - research_network
+  #   restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  qdrant_data:
+
+networks:
+  research_network:
+    driver: bridge
